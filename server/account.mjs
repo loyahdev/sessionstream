@@ -24,6 +24,7 @@ export class Account {
     if(this.identity && this.identity.expires<=this.now())this.identity=null;
     return {configured:!!this.issuer,phase:this.identity?'signed-in':this.restoring?'restoring':(this.pending||this.exchanging)?'signing-in':'signed-out',
       remembered: !!this.identity && this.remembered === true,
+      credentialAccessRequired: !!this.identity && this.credentialAccessRequired === true,
       name:this.identity?.name||'',imageUrl:this.identity?.imageUrl||null,message:this.message||''};
   }
   // Memory-only access grant; never serialize this into studio status or logs.
@@ -31,7 +32,7 @@ export class Account {
   begin(redirectUri,{reconnect=false}={}) {
     if(!this.issuer)return {error:'Sign-in is not configured yet.'};
     clearTimeout(this.refreshTimer);this.restoring=false;this.exchanging=false;
-    if(reconnect){this.identity=null;this.accessToken=null;this.refreshToken=null;this.remembered=false;}
+    if(reconnect){this.identity=null;this.accessToken=null;this.refreshToken=null;this.remembered=false;this.credentialAccessRequired=false;}
     const state=randomBytes(32).toString('base64url'),verifier=randomBytes(32).toString('base64url');
     this.pending={state,verifier,redirectUri,expires:this.now()+300000,generation:++this.generation};this.message='';
     const url=new URL('/oauth/authorize',this.issuer);
@@ -50,8 +51,12 @@ export class Account {
   }
   async signOut() {
     ++this.generation;clearTimeout(this.refreshTimer);this.pending=null;this.exchanging=false;this.restoring=false;
-    this.identity=null;this.accessToken=null;this.refreshToken=null;this.remembered=false;this.message='';
-    try{await this.store?.clear({interactive:true});return {ok:true};}
+    this.identity=null;this.accessToken=null;this.refreshToken=null;this.remembered=false;this.credentialAccessRequired=false;this.message='';
+    try{
+      try{await this.store?.clear();}
+      catch(error){if(error.code!=='SECURE_STORAGE_AUTH_REQUIRED')throw error;await this.store.clear({interactive:true});}
+      return {ok:true};
+    }
     catch{this.message='Could not remove saved sign-in. Try signing out again.';return {ok:false};}
   }
   close(){++this.generation;clearTimeout(this.refreshTimer);}
@@ -76,6 +81,7 @@ export class Account {
   }
   async renewOnce(generation=this.generation) {
     if(!this.refreshToken||generation!==this.generation)return;
+    if(this.authorizingStorage){this.schedule(generation,2000);return;}
     try{
       const token=await this.json('/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
         body:new URLSearchParams({grant_type:'refresh_token',client_id:this.clientId,refresh_token:this.refreshToken})});
@@ -83,12 +89,50 @@ export class Account {
     }catch(error){
       if(generation!==this.generation)return;
       if(error.oauth==='invalid_grant'||error.oauth==='invalid_token'){
-        this.identity=null;this.accessToken=null;this.refreshToken=null;this.message='Sign in again to continue.';
+        this.identity=null;this.accessToken=null;this.refreshToken=null;this.credentialAccessRequired=false;this.message='Sign in again to continue.';
         try{await this.store?.clear();}catch{}
       }else{this.message='Account connection unavailable. Retrying automatically.';this.schedule(generation,30000);}
     }
   }
-  async accept(token,generation,{interactive=false}={}) {
+  async saveSignIn(generation,{interactive=false}={}) {
+    const token=this.refreshToken;
+    try{
+      try{await this.store.write(token,{interactive:false});}
+      catch(error){
+        if(!interactive||error.code!=='SECURE_STORAGE_AUTH_REQUIRED')throw error;
+        await this.store.write(token,{interactive:true});
+      }
+      let restored;
+      try{restored=await this.store.read({interactive:false});}
+      catch(error){
+        if(!interactive||error.code!=='SECURE_STORAGE_AUTH_REQUIRED')throw error;
+        await this.store.read({interactive:true});
+        restored=await this.store.read({interactive:false});
+      }
+      if(restored!==token)throw Error('Saved sign-in cannot be restored');
+      if(generation===this.generation&&this.refreshToken===token){
+        this.remembered=true;
+        this.credentialAccessRequired=false;
+      }
+    }catch(error){
+      if(generation===this.generation&&this.refreshToken===token){
+        this.remembered=false;
+        this.credentialAccessRequired=error.code==='SECURE_STORAGE_AUTH_REQUIRED';
+      }
+    }
+  }
+  async allowSavedSignIn() {
+    if(!this.store||!this.refreshToken||!this.credentialAccessRequired||this.authorizingStorage)return;
+    this.authorizingStorage=true;
+    const generation=this.generation;
+    try{
+      await this.renewing;
+      if(generation!==this.generation||!this.refreshToken)return;
+      await this.saveSignIn(generation,{interactive:true});
+      if(this.remembered)this.message='';
+    }finally{this.authorizingStorage=false;}
+  }
+  async accept(token,generation) {
     if(typeof token.access_token!=='string'||token.access_token.length>16384||token.token_type?.toLowerCase()!=='bearer')throw Error();
     if(generation!==this.generation)return false;
     // Persist rotated refresh tokens before user-info: a temporary profile
@@ -96,13 +140,8 @@ export class Account {
     if(typeof token.refresh_token==='string'&&token.refresh_token.length>0&&token.refresh_token!==this.refreshToken){
       this.refreshToken=token.refresh_token;this.remembered=false;
     }
-    if(this.refreshToken&&this.store&&!this.remembered){
-      try{
-        await this.store.write(this.refreshToken,{interactive});
-        if(interactive&&(await this.store.read())!==this.refreshToken)throw Error('Saved login could not be restored silently');
-        if(generation===this.generation)this.remembered=true;
-      }catch{}
-    }
+    if(this.refreshToken&&this.store&&!this.remembered&&!this.credentialAccessRequired&&!this.authorizingStorage)
+      await this.saveSignIn(generation);
     if(generation!==this.generation)return false;
     const user=await this.json('/oauth/userinfo',{headers:{Authorization:`Bearer ${token.access_token}`}});
     if(typeof user.sub!=='string'||!user.sub)throw Error();
@@ -113,7 +152,7 @@ export class Account {
     let imageUrl=null;for(const value of [user.picture,user.image_url,user.profile_image_url]){try{const u=new URL(value);if(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&['img.clerk.com','images.clerk.com','images.clerk.dev','clerk.sessionstream.app','avatars.githubusercontent.com','lh3.googleusercontent.com','lh4.googleusercontent.com','lh5.googleusercontent.com','lh6.googleusercontent.com'].includes(u.hostname)){imageUrl=u.href;break}}catch{}}
     this.identity={sub:user.sub,imageUrl,name:name.replace(/[\x00-\x1f\x7f]/g,'').trim().slice(0,64),expires:this.now()+seconds*1000};this.message='';
     if(this.refreshToken){
-      if(!this.remembered)this.message='Signed in for this session. This device could not save your sign-in.';
+      if(!this.remembered)this.message=this.credentialAccessRequired?'Choose Approve Mac access to remember your sign-in.':'Signed in for this session. This device could not save your sign-in.';
       this.schedule(generation,Math.max(1000,seconds*1000-60000));
     }else this.message='Signed in for this session. Your account did not return a saved sign-in.';
     return true;
@@ -130,7 +169,7 @@ export class Account {
     try{
       const token=await this.json('/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
         body:new URLSearchParams({grant_type:'authorization_code',client_id:this.clientId,code,redirect_uri:pending.redirectUri,code_verifier:pending.verifier})});
-      return await this.accept(token,pending.generation,{interactive:true});
+      return await this.accept(token,pending.generation);
     }catch{if(pending.generation===this.generation)this.message='Sign-in failed. Try again.';return false;}
     finally{if(pending.generation===this.generation)this.exchanging=false;}
   }

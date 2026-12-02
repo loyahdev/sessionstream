@@ -8,14 +8,14 @@ const activeSessionConflict='Your account is already streaming in another sessio
 // One client per shared companion, never per processor. Secrets stay in private
 // OS-store pipes and HTTPS requests; status is an explicit public allowlist.
 export class DashboardClient {
-  constructor({account, storeFactory, onDenied=()=>{}, onLimits=()=>{}, fetchImpl=fetch, now=Date.now, origin='https://sessionstream.app', version='1.0.5', enabled=true, autoTimer=true}) {
+  constructor({account, storeFactory, onDenied=()=>{}, onLimits=()=>{}, fetchImpl=fetch, now=Date.now, origin='https://sessionstream.app', version='1.0.6', enabled=true, autoTimer=true}) {
     this.enabled=enabled;this.account=account; this.storeFactory=storeFactory || (sub=>new CredentialStore(account.issuer,`${account.clientId}|installation-v1|${sub}`));
     this.onDenied=onDenied; this.onLimits=onLimits; this.fetch=fetchImpl; this.now=now; this.origin=origin; this.version=version;
     this.plan='free'; this.listenerLimit=3; this.live=false; this.queue=Promise.resolve(); this.reset();
     this.timer=autoTimer&&enabled?setInterval(()=>void this.tick(),1000):null; this.timer?.unref();
     if(autoTimer&&enabled)Promise.resolve(account?.ready).then(()=>{if(!this.closed)void this.tick();}).catch(()=>{});
   }
-  reset() {this.run=randomBytes(16).toString('hex');this.sequence=0;this.totals=new Map();this.pending=null;this.next=0;this.backoff=1000;this.lastAck=0;this.planKnown=false;this.cloudAccess=null;this.broadcast=null;this.broadcastAck=0;this.blocked=false;this.blockedStatus=0;this.deviceLimitReached=false;this.message='';this.record=null;this.deviceRemembered=false;this.enrollingId=null;this.unsaved=null;}
+  reset() {this.run=randomBytes(16).toString('hex');this.sequence=0;this.totals=new Map();this.pending=null;this.next=0;this.backoff=1000;this.lastAck=0;this.planKnown=false;this.cloudAccess=null;this.broadcast=null;this.broadcastAck=0;this.blocked=false;this.blockedStatus=0;this.deviceLimitReached=false;this.replaceInstallationFor=null;this.message='';this.record=null;this.deviceRemembered=false;this.enrollingId=null;this.unsaved=null;}
   status(){const cloudValid=!this.blocked&&this.sub===this.account.identity?.sub&&this.account.status().phase==='signed-in';return {broadcast:cloudValid?this.broadcast:null,cloud:cloudValid?this.cloudAccess:null,plan:this.plan,planKnown:this.planKnown&&!this.blocked&&this.sub===this.account.identity?.sub,listeners:this.listenerLimit,connected:!!this.record&&!this.blocked,message:this.message,deviceRemembered:cloudValid&&this.deviceRemembered,deviceAccessRequired:!this.connectingAfterSignIn&&this.blockedStatus===423&&this.sub===this.account.identity?.sub,deviceLimitReached:cloudValid&&this.deviceLimitReached,reconnectRequired:!this.connectingAfterSignIn&&this.blocked&&this.blockedStatus!==423&&this.sub===this.account.identity?.sub};}
   serial(fn){const task=this.queue.then(fn);this.queue=task.catch(()=>{});return task;}
   async syncAccount(){
@@ -154,6 +154,11 @@ export class DashboardClient {
     return this.serial(async()=>{
       if(!await this.syncAccount()||this.blockedStatus!==423)return;
       this.authorizingCredentials=true;
+      if(this.replaceInstallationFor===this.sub){
+        try{await this.storeFactory(this.sub).clear({interactive:true});}
+        catch{this.message='Could not update the saved installation. Try approving access again.';return;}
+        this.reset();
+      }
       this.blocked=false;
       this.blockedStatus=0;
       await this.flush(false);
@@ -165,8 +170,6 @@ export class DashboardClient {
   reconnectAfterSignIn(previous={}){
     this.connectingAfterSignIn=true;
     return this.serial(async()=>{
-      this.authorizingCredentials=true;
-      try{
       await this.syncAccount();
       if(!this.sub)return {ok:false,error:'Sign in first.'};
       const knownRevocation=previous.sub===this.sub&&previous.status===403||this.blockedStatus===403;
@@ -176,16 +179,21 @@ export class DashboardClient {
         const result=await this.flush(false);
         if(result.status!==403)return result;
       }
-      // Only a fresh browser callback can replace a denied installation.
-      await this.storeFactory(this.sub).clear({interactive:true});
+      // A fresh browser callback proves ownership, but cannot open a macOS prompt.
+      try{await this.storeFactory(this.sub).clear({interactive:false});}
+      catch(error){
+        if(error.code!=='SECURE_STORAGE_AUTH_REQUIRED')throw error;
+        this.replaceInstallationFor=this.sub;
+        const message='Choose Approve Mac access to reconnect this computer.';
+        this.deny(message,423);
+        return {ok:false,status:423,error:message};
+      }
       this.reset();
       return await this.flush(false);
-      }finally{this.authorizingCredentials=false;}
     }).catch(()=>{
       this.message='Could not update the saved installation. Try reconnecting again.';
       return {ok:false,error:this.message};
-    })
-      .finally(()=>{this.connectingAfterSignIn=false;});
+    }).finally(()=>{this.connectingAfterSignIn=false;});
   }
   async close(){this.closed=true;clearInterval(this.timer);await this.stopped();}
 }

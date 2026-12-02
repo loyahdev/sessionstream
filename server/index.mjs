@@ -46,7 +46,7 @@ export async function createStreamServer(options = {}) {
   const studioPort = options.studioPort ?? Number(process.env.STUDIO_PORT || 8788);
   const udpPort = options.udpPort ?? Number(process.env.UDP_PORT || 49300);
   let controlQueue=Promise.resolve();
-  let accountError='',reconnectFlow=null;
+  let accountError='',reconnectFlow=null,credentialApproval=null;
   const updater=options.updater||new PluginUpdater({directory:path.join(options.runtimeDir||path.join(root,'.runtime'),'updates'),currentVersion:JSON.parse(await readFile(path.join(root,'package.json'),'utf8')).version,...options.updateOptions});
   let usageSequence=null,usageSource=null;
   // Test workers must never restore/rotate the user's real Keychain login.
@@ -235,7 +235,8 @@ export async function createStreamServer(options = {}) {
         return reply(200,{ok:cancelled,...(!cancelled?{error:'Sign-in is already finishing. Check your account in SessionStream.'}:{})});
       }
       if (body.value?.action === 'retry-device'){
-        void dashboard.retryDeviceConnection()?.catch(()=>{});
+        credentialApproval??=(async()=>{await account.allowSavedSignIn();await dashboard.retryDeviceConnection();})()
+          .catch(()=>{}).finally(()=>{credentialApproval=null;});
         return reply(200,{ok:true});
       }
       if (body.value?.action === 'sign-out'){accountCompletion.clear();reconnectFlow=null;native?.stop();live=false;stopReporting();await delivery?.end();owner=null;sessionPolicy.stop();await dashboard.stopped();for(const receiver of receivers.values())receiver.close();receivers.clear();await linkAuth.clear().catch(()=>{});return reply(200,await account.signOut());}
@@ -261,7 +262,7 @@ export async function createStreamServer(options = {}) {
       const connection=dashboard.status();
       const result=ok&&dashboard.enabled
         ?connection.deviceLimitReached?'limit'
-          :connection.deviceAccessRequired?'storage'
+          :connection.deviceAccessRequired||account.status().credentialAccessRequired?'storage'
           :connection.connected&&connection.planKnown?(account.status().remembered&&connection.deviceRemembered?'ready':'session'):'pending'
         :undefined;
       res.writeHead(ok?200:410,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src https://sessionstream.app; font-src https://sessionstream.app; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});

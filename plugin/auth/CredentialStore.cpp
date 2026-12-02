@@ -7,6 +7,8 @@
 #elif defined(_WIN32)
 #include <windows.h>
 #include <wincred.h>
+#include <fcntl.h>
+#include <io.h>
 #endif
 
 // Secrets travel through private pipes, never command arguments or files.
@@ -68,10 +70,16 @@ int main(int argc, char** argv) {
     const std::string action(argv[1]), key(argv[2]);
     if (key.size()!=64 || !std::all_of(key.begin(),key.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');})) return 2;
     if (action!="read" && action!="write" && action!="clear") return 2;
+#if defined(_WIN32)
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1) return 1;
+    constexpr std::size_t maximumCredentialSize = CRED_MAX_CREDENTIAL_BLOB_SIZE;
+#else
+    constexpr std::size_t maximumCredentialSize = 5120;
+#endif
     std::string value;
     if(action=="write") {
         char c;
-        while(std::cin.get(c)){if(value.size()>=5120)return 2;value+=c;}
+        while(std::cin.get(c)){if(value.size()>=maximumCredentialSize)return 2;value+=c;}
         if(value.empty())return 2;
     }
 #if defined(__APPLE__)
@@ -116,8 +124,9 @@ int main(int argc, char** argv) {
     if(action=="read"){
         PCREDENTIALW credential=nullptr;
         if(!CredReadW(target.c_str(),CRED_TYPE_GENERIC,0,&credential))return GetLastError()==ERROR_NOT_FOUND?0:1;
-        const bool valid=credential->CredentialBlobSize<=5120;
+        const bool valid=credential->CredentialBlobSize<=maximumCredentialSize;
         if(valid)std::cout.write(reinterpret_cast<const char*>(credential->CredentialBlob),credential->CredentialBlobSize);
+        if(credential->CredentialBlobSize)SecureZeroMemory(credential->CredentialBlob,credential->CredentialBlobSize);
         CredFree(credential);return valid?0:1;
     }
     if(action=="clear")return CredDeleteW(target.c_str(),CRED_TYPE_GENERIC,0)||GetLastError()==ERROR_NOT_FOUND?0:1;
@@ -125,7 +134,9 @@ int main(int argc, char** argv) {
     credential.Type=CRED_TYPE_GENERIC;credential.TargetName=const_cast<wchar_t*>(target.c_str());
     credential.UserName=const_cast<wchar_t*>(L"SessionStream");credential.Persist=CRED_PERSIST_LOCAL_MACHINE;
     credential.CredentialBlobSize=static_cast<DWORD>(value.size());credential.CredentialBlob=reinterpret_cast<LPBYTE>(value.data());
-    return CredWriteW(&credential,0)?0:1;
+    const bool saved=CredWriteW(&credential,0);
+    SecureZeroMemory(value.data(),value.size());
+    return saved?0:1;
 #else
     return 1;
 #endif

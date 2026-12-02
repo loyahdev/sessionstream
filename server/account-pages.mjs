@@ -10,7 +10,7 @@ const pluginResults={
  ready:{title:'Ready to stream.',detail:'Your computer is connected. Return to SessionStream in your DAW to start streaming.'},
  session:{title:'Signed in for this session.',detail:'Your computer is connected, but your sign-in could not be saved. You may need to sign in again after restarting your DAW.'},
  pending:{title:'Finishing setup in SessionStream.',detail:'Your account was verified. Return to the plugin to check the connection and see what to do next.'},
- storage:{title:'macOS approval is needed.',detail:'Your account was verified. Return to SessionStream and choose Approve Mac access to connect this computer.'},
+ storage:{title:'macOS approval is needed.',detail:'Your account was verified. Return to SessionStream and choose Approve Mac access to save your sign-in or connect this computer.'},
  limit:{title:'All three computer slots are in use.',detail:'Open your dashboard and disconnect a computer you no longer use. Then return to the plugin and retry the connection.'},
 };
 export function accountResultPage(ok,{expired=false,result}={}){

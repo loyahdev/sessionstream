@@ -244,7 +244,7 @@ private:
                 const auto connection=data["accountConnection"];
                 next.reconnectRequired=bool(connection["reconnectRequired"]);
                 next.deviceLimitReached=bool(connection["deviceLimitReached"]);
-                next.deviceAccessRequired=bool(connection["deviceAccessRequired"]);
+                next.deviceAccessRequired=bool(connection["deviceAccessRequired"])||bool(data["account"]["credentialAccessRequired"]);
                 next.accountMessage=connection["message"].toString();
                 if(next.accountMessage.isEmpty())next.accountMessage=data["account"]["message"].toString();
                 if(next.accountMessage.isEmpty()&&next.planKnown&&!connection["deviceRemembered"].isVoid()&&!bool(connection["deviceRemembered"]))

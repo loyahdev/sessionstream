@@ -127,7 +127,7 @@ test('remembered login requests offline access without expanding profile data',a
 });
 
 
-test('background restore and refresh stay silent; only browser sign-in and sign-out request credential approval',async()=>{
+test('restore, refresh, browser sign-in and routine sign-out stay silent',async()=>{
  const writes=[],clears=[],reads=[];let saved='saved';
  const {account}=savedAccount({store:{read:async options=>{reads.push(options);return saved;},write:async(value,options)=>{saved=value;writes.push(options);},clear:async options=>clears.push(options)}});
  try{
@@ -136,8 +136,30 @@ test('background restore and refresh stay silent; only browser sign-in and sign-
   assert.equal(writes[0].interactive,false);
   await account.renew();assert.equal(writes.length,1);
   const url=new URL(account.begin('http://127.0.0.1:8788/auth/callback',{reconnect:true}).url);assert.equal(await account.callback(callback(url)),true);
-  assert.equal(writes.at(-1).interactive,true);
-  await account.signOut();assert.equal(clears.at(-1).interactive,true);
+  assert.equal(writes.at(-1).interactive,false);
+  await account.signOut();assert.equal(clears.at(-1),undefined);
+ }finally{account.close();}
+});
+
+test('macOS requires a separate approval before a saved login can prompt',async()=>{
+ const attempts=[];
+ const requiresApproval=Object.assign(Error('denied'),{code:'SECURE_STORAGE_AUTH_REQUIRED'});
+ let approved=false,saved;
+ const {account}=savedAccount({autoRestore:false,store:{
+  read:async()=>{if(!approved)throw requiresApproval;return saved;},
+  write:async(value,{interactive})=>{attempts.push(interactive);if(!approved&&!interactive)throw requiresApproval;approved=true;saved=value;},
+ }});
+ try{
+  assert(await account.callback(callback(begin(account))));
+  assert.deepEqual(attempts,[false]);
+  assert.equal(account.status().credentialAccessRequired,true);
+  assert.equal(account.status().remembered,false);
+  await account.renew();
+  assert.deepEqual(attempts,[false]);
+  await account.allowSavedSignIn();
+  assert.deepEqual(attempts,[false,false,true]);
+  assert.equal(account.status().credentialAccessRequired,false);
+  assert.equal(account.status().remembered,true);
  }finally{account.close();}
 });
 
@@ -154,7 +176,7 @@ test('Keychain denial ends background restore with a reconnect message',async()=
 
 test('completed sign-in reports session-only login when a fresh silent read cannot restore the saved token',async()=>{
  const {account}=savedAccount({autoRestore:false,store:{write:async()=>{},read:async()=>{throw Object.assign(Error('blocked'),{code:'SECURE_STORAGE_AUTH_REQUIRED'});},clear:async()=>{}}});
- try{const url=begin(account);assert.equal(await account.callback(callback(url)),true);assert.equal(account.status().phase,'signed-in');assert.match(account.status().message,/for this session/);}finally{account.close();}
+ try{const url=begin(account);assert.equal(await account.callback(callback(url)),true);assert.equal(account.status().phase,'signed-in');assert.match(account.status().message,/Approve Mac access/);assert.equal(account.status().remembered,false);}finally{account.close();}
 });
 
 test('verified profile provides the full name and safe avatar and clears both on sign-out',async()=>{

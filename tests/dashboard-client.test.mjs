@@ -81,3 +81,32 @@ test('an active session conflict clears without another browser sign-in',async()
   assert.equal((await client.authorizeStart()).ok,true);
  }finally{await client.close();}
 });
+
+test('replacing a revoked Mac registration waits for explicit Keychain approval',async()=>{
+ const {client,account,secrets,advance,fail}=fixture();
+ const openStore=client.storeFactory;
+ const interactions=[];
+ client.storeFactory=sub=>{
+  const store=openStore(sub);
+  return {...store,clear:async({interactive})=>{
+   interactions.push(interactive);
+   if(!interactive)throw Object.assign(Error('approval required'),{code:'SECURE_STORAGE_AUTH_REQUIRED'});
+   return store.clear();
+  }};
+ };
+ try{
+  assert((await client.authorizeStart()).ok);
+  const originalId=JSON.parse(secrets.get(account.identity.sub)).device;
+  advance(15000);fail(403);
+  await client.tick();
+  assert.equal((await client.reconnectAfterSignIn({sub:account.identity.sub,status:403})).status,423);
+  assert.deepEqual(interactions,[false]);
+  assert.equal(JSON.parse(secrets.get(account.identity.sub)).device,originalId);
+  assert.equal(client.status().deviceAccessRequired,true);
+  await client.retryDeviceConnection();
+  assert.deepEqual(interactions,[false,true]);
+  assert.notEqual(JSON.parse(secrets.get(account.identity.sub)).device,originalId);
+  assert.equal(client.status().deviceAccessRequired,false);
+  assert.equal(client.status().deviceRemembered,true);
+ }finally{await client.close();}
+});
