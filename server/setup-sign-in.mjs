@@ -3,13 +3,14 @@ import {execFile} from 'node:child_process';
 import {writeFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {Account,accountConfig} from './account.mjs';
+import {createCredentialVault} from './credential-vault.mjs';
 import {CredentialStore} from './credential-store.mjs';
 import {pluginSignInURL,accountResultPage} from './account-pages.mjs';
 
 // The installer uses the same PKCE flow and OS credential item as the plug-in.
 // No browser cookies or tokens are copied into installer files or process arguments.
 export async function setupSignIn({account,openBrowser,timeout=300000}={}){
- const config=accountConfig();account ||= new Account({...config,autoRestore:false,store:new CredentialStore(config.issuer,config.clientId)});
+ const config=accountConfig();account ||= new Account({...config,autoRestore:false,store:process.platform==='darwin'?createCredentialVault(config).entry('account'):new CredentialStore(config.issuer,config.clientId)});
  let finish,timer,busy=false;const done=new Promise(resolve=>{finish=resolve});
  const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1');

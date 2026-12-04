@@ -12,6 +12,8 @@ import {LinkAuthorization} from './link-auth.mjs';
 import {NativeReceiver} from './native-receiver.mjs';
 import {Account, accountConfig} from './account.mjs';
 import {CredentialStore} from './credential-store.mjs';
+import {createCredentialVault,deviceCredentialKey} from './credential-vault.mjs';
+import {cleanupLegacyCredentials} from './credential-legacy-cleanup.mjs';
 import dgram from 'node:dgram';
 import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -52,10 +54,11 @@ export async function createStreamServer(options = {}) {
   // Test workers must never restore/rotate the user's real Keychain login.
   const testWorker=!!process.env.NODE_TEST_CONTEXT;
   const config=accountConfig();
-  const account = options.account || new Account({...config,autoRestore:false,store:new CredentialStore(config.issuer,config.clientId)});
+  const vault=!options.account&&process.platform==='darwin'?createCredentialVault(config):null;
+  const account = options.account || new Account({...config,autoRestore:false,store:vault?vault.entry('account'):new CredentialStore(config.issuer,config.clientId)});
   const accountCompletion=new AccountCompletion();
   const accountEpoch=()=>account.status().phase==='signed-in'?(account.generation??0):null;
-  const linkAuth=new LinkAuthorization(account,options.linkStore||new CredentialStore(config.issuer,`${config.clientId}|custom-links`),options.linkOptions);
+  const linkAuth=new LinkAuthorization(account,options.linkStore||(vault?vault.entry('custom-links'):new CredentialStore(config.issuer,`${config.clientId}|custom-links`)),options.linkOptions);
   const links=new LinkClient(account,linkAuth,{preferences:path.join(options.runtimeDir||path.join(root,'.runtime'),'link-preferences.json'),...options.linkOptions});
   const receivers=new Map(),receiverCredentials=new Map();
   let managedIce=null;
@@ -95,7 +98,14 @@ export async function createStreamServer(options = {}) {
   const notifyHost = m => native ? native.handle(m) : send(publisher,m);
   const info = () => ({...sessionPolicy.status(),delivery:deliveryMode,encrypted:extraEncryption,native:!!native, owner, inviteSource, engine:native?.buffer.stats(), engineError:native?.error, type:'status', feedbackEnabled:admission.feedback&&dashboard.plan==='pro', live, title, hostName:hostName(), listeners:peers.size, audio:Date.now()-lastAudio < 1500 ? audio : null,
     packets, drops, relayConfigured:ice().length > 1});
-  const dashboard=new DashboardClient({account,enabled:options.dashboardReporting??(!options.account&&!testWorker),...options.dashboardOptions,onDenied:message=>{if(live)accountError=message;native?.stop();live=false;owner=null;sessionPolicy.stop();listenerHealth.clear();for(const p of peers.values())send(p,{type:'publisher-left'});},onLimits:limit=>{if(dashboard.plan!=='pro'&&(admission.approval||admission.requireAccount)&&live){accountError='Pro is required for the current listener controls.';native?.stop();live=false;stopReporting();}if(dashboard.plan!=='pro')for(const p of peers.values())if(p.dawReceive)p.close(4017,'The sender needs SessionStream Pro for DAW-to-DAW.');if(deliveryMode==='direct')for(const p of [...peers.values()].slice(limit))p.close(4009,'Session listener limit changed');}});
+  const dashboard=new DashboardClient({account,enabled:options.dashboardReporting??(!options.account&&!testWorker),...(vault?{storeFactory:sub=>vault.entry(deviceCredentialKey(sub))}:{}),...options.dashboardOptions,onDenied:message=>{if(live)accountError=message;native?.stop();live=false;owner=null;sessionPolicy.stop();listenerHealth.clear();for(const p of peers.values())send(p,{type:'publisher-left'});},onLimits:limit=>{if(dashboard.plan!=='pro'&&(admission.approval||admission.requireAccount)&&live){accountError='Pro is required for the current listener controls.';native?.stop();live=false;stopReporting();}if(dashboard.plan!=='pro')for(const p of peers.values())if(p.dawReceive)p.close(4017,'The sender needs SessionStream Pro for DAW-to-DAW.');if(deliveryMode==='direct')for(const p of [...peers.values()].slice(limit))p.close(4009,'Session listener limit changed');}});
+  const legacyCleanupStarted=new Set();let legacyCleanupMessage='';
+  function maybeCleanupLegacy(){
+    const status=account.status(),connection=dashboard.status(),sub=account.identity?.sub;
+    if(!vault||legacyCleanupStarted.has(sub)||status.phase!=='signed-in'||!status.remembered||!connection.deviceRemembered||!sub)return;
+    legacyCleanupStarted.add(sub);
+    void cleanupLegacyCredentials({...config,sub}).then(result=>{legacyCleanupMessage=result.complete?'':'Old SessionStream Keychain entries could not be removed automatically.';log('credentials',result.complete?'Legacy entries removed':'Legacy entry cleanup needs Keychain approval');}).catch(()=>{legacyCleanupMessage='Old SessionStream Keychain entries could not be removed automatically.';log('credentials','Legacy entry cleanup failed');});
+  }
   const stopReporting=()=>{void dashboard.stopped();void delivery?.pause();};
   const listenerLimit=()=>deliveryMode==='cloud'?(dashboard.plan==='pro'?Infinity:3):dashboard.listenerLimit;
   async function beginStreaming(id){cloudStarting=true;try{await delivery?.start();source=id;lease=Date.now();lastAudio=0;live=true;native.start([...peers.entries()].filter(([,p])=>native.needsControl||p.mode==='webrtc').map(([id])=>id));}catch(error){accountError=error.message;live=false;owner=null;sessionPolicy.stop();stopReporting();throw Object.assign(error,{status:503});}finally{cloudStarting=false;}}
@@ -153,7 +163,8 @@ export async function createStreamServer(options = {}) {
       const tunnelReady=tunnel.phase==='ready'&&currentInvite;
       const wrongCustomLink=options.managedTunnel&&tunnelReady&&inviteCustomName&&publicPath!==`/${inviteCustomName}`;
       const tunnelError=wrongCustomLink?'Your saved link is unavailable. Cancel to retry or choose Random code in Settings.':'';
-      return reply(200,{account:account.status(),accountConnection:dashboard.status(),updater:await updater.status(),listenerAccess:admission.snapshot(),accountError, links:links.status(), receivers:Object.fromEntries([...receivers].map(([id,receiver])=>[id,receiver.status()])), featureProtocol:1, token, room, listenerURL:wrongCustomLink?'':sharePrefix(publicPath)?publicURL:`${publicURL}/listen#${room}`,transportDiagnostics:native?.diagnostics(),controlProtocol:10,passcodeRequired:inviteAccess.required,listenerIssue:listenerHealth.issue(live),engineProtocol:native?1:0,enginePID:process.pid,tunnelPID:options.tunnelPID?.(),engineClients:lifetime.clients.size,publicSiteReady:options.managedTunnel?tunnelReady&&!wrongCustomLink:publicURL.startsWith('https://'),tunnelPhase:options.managedTunnel?tunnel.phase:undefined,tunnelError,inviteRequest,iceServers:ice(), ...info()});
+      const accountConnection=dashboard.status();if(!accountConnection.message&&legacyCleanupMessage)accountConnection.message=legacyCleanupMessage;
+      return reply(200,{account:account.status(),accountConnection,updater:await updater.status(),listenerAccess:admission.snapshot(),accountError, links:links.status(), receivers:Object.fromEntries([...receivers].map(([id,receiver])=>[id,receiver.status()])), featureProtocol:1, token, room, listenerURL:wrongCustomLink?'':sharePrefix(publicPath)?publicURL:`${publicURL}/listen#${room}`,transportDiagnostics:native?.diagnostics(),controlProtocol:10,passcodeRequired:inviteAccess.required,listenerIssue:listenerHealth.issue(live),engineProtocol:native?1:0,enginePID:process.pid,tunnelPID:options.tunnelPID?.(),engineClients:lifetime.clients.size,publicSiteReady:options.managedTunnel?tunnelReady&&!wrongCustomLink:publicURL.startsWith('https://'),tunnelPhase:options.managedTunnel?tunnel.phase:undefined,tunnelError,inviteRequest,iceServers:ice(), ...info()});
     }
     if(url.pathname==='/api/update'&&req.method==='POST'){
       if(!studio||!native||!headerAuth(req)||req.headers.origin!==`http://${req.headers.host}`)return reply(403,{error:'Unauthorized'});
@@ -574,7 +585,7 @@ export async function createStreamServer(options = {}) {
     const state=lifetime.poll();for(const id of state.expired){log('engine','controller heartbeat expired');releaseSource(id);}
     if(state.idle&&!idleNotified){idleNotified=true;options.onNoClients?.();}
   },250) : null;
-  const statusTimer = setInterval(()=>{for(const r of admission.expirePending())waiting.get(r.connection)?.close(4016,'Access request expired. Request access again.');expireInvite();if(native&&!cloudStarting&&owner!==null&&Date.now()-lease>5000&&!lifetime.isHandlingRequest(owner)){native.stop();sessionPolicy.stop();live=false;stopReporting();owner=null;listenerHealth.clear();for(const p of peers.values())send(p,{type:'publisher-left'});}broadcastStatus();},1000);
+  const statusTimer = setInterval(()=>{maybeCleanupLegacy();for(const r of admission.expirePending())waiting.get(r.connection)?.close(4016,'Access request expired. Request access again.');expireInvite();if(native&&!cloudStarting&&owner!==null&&Date.now()-lease>5000&&!lifetime.isHandlingRequest(owner)){native.stop();sessionPolicy.stop();live=false;stopReporting();owner=null;listenerHealth.clear();for(const p of peers.values())send(p,{type:'publisher-left'});}broadcastStatus();},1000);
   const heartbeat = setInterval(()=>{ for (const ws of wss.clients) {if (!ws.isAlive) ws.terminate(); else {ws.isAlive=false;ws.ping();}} },15000);
   return {instance,get customLinkSelection(){return links.selection();},get inviteRevision(){return room;},publicPort:pub.address().port, studioPort:local.address().port, udpPort:udp.address().port,
     setManagedIceServers(servers){managedIce=Array.isArray(servers)&&servers.length?servers:null;},
