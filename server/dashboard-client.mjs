@@ -8,7 +8,7 @@ const activeSessionConflict='Your account is already streaming in another sessio
 // One client per shared companion, never per processor. Secrets stay in private
 // OS-store pipes and HTTPS requests; status is an explicit public allowlist.
 export class DashboardClient {
-  constructor({account, storeFactory, onDenied=()=>{}, onLimits=()=>{}, fetchImpl=fetch, now=Date.now, origin='https://sessionstream.app', version='1.0.6', enabled=true, autoTimer=true}) {
+  constructor({account, storeFactory, onDenied=()=>{}, onLimits=()=>{}, fetchImpl=fetch, now=Date.now, origin='https://sessionstream.app', version='1.0.7', enabled=true, autoTimer=true}) {
     this.enabled=enabled;this.account=account; this.storeFactory=storeFactory || (sub=>new CredentialStore(account.issuer,`${account.clientId}|installation-v1|${sub}`));
     this.onDenied=onDenied; this.onLimits=onLimits; this.fetch=fetchImpl; this.now=now; this.origin=origin; this.version=version;
     this.plan='free'; this.listenerLimit=3; this.live=false; this.queue=Promise.resolve(); this.reset();
@@ -36,16 +36,19 @@ export class DashboardClient {
     const data=JSON.parse(text);return {...data,ok:response.ok,status:response.status};
   }
   deny(message,status){this.blocked=true;this.blockedStatus=status;this.live=false;this.message=message;this.onDenied(message);}
+  async credentialOperation(store,method,value){
+    const call=options=>method==='write'?store.write(value,options):store[method](options);
+    try{return await call({interactive:false});}catch(error){
+      if(error.code!=='SECURE_STORAGE_AUTH_REQUIRED'||!this.authorizingCredentials||this.promptBudget?.used)throw error;
+      if(this.promptBudget)this.promptBudget.used=true;
+      return call({interactive:true});
+    }
+  }
   async enroll(){
     if(this.record)return {ok:true};
     this.store=this.storeFactory(this.sub);
     const interaction={interactive:this.authorizingCredentials===true};
-    let saved;
-    try{saved=await this.store.read({interactive:false});}
-    catch(error){
-      if(!interaction.interactive||error.code!=='SECURE_STORAGE_AUTH_REQUIRED')throw error;
-      saved=await this.store.read(interaction);
-    }
+    const saved=await this.credentialOperation(this.store,'read');
     const stored=saved?JSON.parse(saved):null;
     if(stored?.deviceCredential){
       if(!/^[a-f0-9-]{36}$/.test(stored.device)||!/^[a-f0-9]{64}$/.test(stored.deviceCredential))throw Error('Invalid saved installation');
@@ -56,13 +59,13 @@ export class DashboardClient {
     // Persist an enrollment intent before the request. If its response is lost,
     // retry the same ID; 409 then requires an explicit dashboard cleanup.
     const id=stored?.device || (this.enrollingId ||= randomUUID());
-    if(!stored)await this.store.write(JSON.stringify({device:id}),interaction);
-    if(this.unsaved){await this.store.write(JSON.stringify(this.unsaved),interaction);await this.acceptInstallation(this.unsaved);this.unsaved=null;return {ok:true};}
+    if(!stored)await this.credentialOperation(this.store,'write',JSON.stringify({device:id}));
+    if(this.unsaved){await this.credentialOperation(this.store,'write',JSON.stringify(this.unsaved));await this.acceptInstallation(this.unsaved);this.unsaved=null;return {ok:true};}
     const result=await this.request('enroll',JSON.stringify({device:id,name:os.hostname().slice(0,80),platform:process.platform==='darwin'?'macOS':process.platform==='win32'?'Windows':process.platform,version:this.version}));
     if(!result.ok)return result;
     if(!/^[a-f0-9]{64}$/.test(result.deviceCredential))throw Error('Invalid enrollment response');
     const record={device:id,deviceCredential:result.deviceCredential};
-    this.unsaved=record;await this.store.write(JSON.stringify(record),interaction);this.unsaved=null;await this.acceptInstallation(record);this.enrollingId=null;return {ok:true};
+    this.unsaved=record;await this.credentialOperation(this.store,'write',JSON.stringify(record));this.unsaved=null;await this.acceptInstallation(record);this.enrollingId=null;return {ok:true};
   }
   async acceptInstallation(record){
     this.record=record;
@@ -115,7 +118,7 @@ export class DashboardClient {
       // (also renew on duplicate: replay does not renew the server lease).
       if(result.duplicate||sent.live!==live)return this.flush(live);
       return {ok:true};
-    }catch(error){if(error.code==='SECURE_STORAGE_AUTH_REQUIRED'){const result={ok:false,status:423,error:'macOS needs approval to read or save this computer’s registration.'};this.deny(result.error,result.status);return result;}return this.failure({ok:false,status:503,error:'Account connection unavailable. Retrying automatically.'});}
+    }catch(error){if(error.code==='SECURE_STORAGE_AUTH_REQUIRED'){const result={ok:false,status:423,error:'Choose Approve Mac access. If asked, select Always Allow to remember this computer.'};this.deny(result.error,result.status);return result;}return this.failure({ok:false,status:503,error:'Account connection unavailable. Retrying automatically.'});}
   }
   failure(result){if(result.broadcast?.remainingSeconds===0){this.broadcast=result.broadcast;this.live=false;this.pending=null;this.message=result.error;this.next=this.now()+15000;this.onDenied(result.error);return result;}if(this.mode==='cloud'&&result.status===403&&result.error==='Cloud listener-hours are required.'){this.live=false;this.mode='direct';this.pending=null;this.onDenied(result.error);this.next=this.now()+1000;return result;}this.message=result.error||'Account reporting failed.';
     if([400,403,409,426].includes(result.status))this.deny(this.message,result.status);
@@ -146,7 +149,7 @@ export class DashboardClient {
     if(this.live&&this.sub&&this.now()-this.lastAck>=30000){this.live=false;this.onDenied('Account connection lost. Start again when connected.');}
     this.ticking=true;return this.serial(async()=>{await this.syncAccount();if(this.sub&&!this.blocked&&this.now()>=this.next)await this.flush();}).finally(()=>{this.ticking=false;});
   }
-  retryDeviceConnection(){
+  retryDeviceConnection(promptBudget={used:false}){
     if(this.connectingAfterSignIn)return;
     if(this.deviceLimitReached)return this.serial(()=>this.flush(false));
     if(this.blockedStatus!==423)return;
@@ -154,8 +157,9 @@ export class DashboardClient {
     return this.serial(async()=>{
       if(!await this.syncAccount()||this.blockedStatus!==423)return;
       this.authorizingCredentials=true;
+      this.promptBudget=promptBudget;
       if(this.replaceInstallationFor===this.sub){
-        try{await this.storeFactory(this.sub).clear({interactive:true});}
+        try{await this.credentialOperation(this.storeFactory(this.sub),'clear');}
         catch{this.message='Could not update the saved installation. Try approving access again.';return;}
         this.reset();
       }
@@ -164,6 +168,7 @@ export class DashboardClient {
       await this.flush(false);
     }).finally(()=>{
       this.authorizingCredentials=false;
+      this.promptBudget=null;
       this.connectingAfterSignIn=false;
     });
   }

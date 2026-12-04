@@ -34,7 +34,8 @@ if [[ "$credential_identity" != - ]]; then
   credential_signing+=(--timestamp)
 fi
 node scripts/build-cloud-codec.mjs
-for plugin in build/SessionStream_artefacts/Release/VST3/SessionStream.vst3 build/SessionStream_artefacts/Release/AU/SessionStream.component build/SessionStream_artefacts/Release/Standalone/SessionStream.app; do
+build_dir="${SESSIONSTREAM_BUILD_DIR:-build}"
+for plugin in "$build_dir/SessionStream_artefacts/Release/VST3/SessionStream.vst3" "$build_dir/SessionStream_artefacts/Release/AU/SessionStream.component" "$build_dir/SessionStream_artefacts/Release/Standalone/SessionStream.app"; do
   runtime="$plugin/Contents/Resources/runtime"
   [[ ! -d "$runtime" ]] || chmod -R u+w "$runtime"
   mkdir -p "$runtime/bin" "$runtime/node_modules" "$runtime/scripts" "$runtime/notices"
@@ -56,7 +57,7 @@ JS
   copy_tree web "$runtime/web"
   cp scripts/companion.mjs "$runtime/scripts/companion.mjs"
   cp scripts/launch-engine.mjs "$runtime/scripts/launch-engine.mjs"
-  cp build/account-credentials "$runtime/bin/account-credentials"
+  cp "$build_dir/account-credentials" "$runtime/bin/account-credentials"
   cp vendor/node/bin/node "$runtime/bin/node"
   cp "$CLOUDFLARED_PATH" "$runtime/bin/cloudflared"
   cp vendor/node/LICENSE "$runtime/bin/NODE-LICENSE"

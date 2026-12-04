@@ -40,3 +40,17 @@ test('blocked background enrollment stops retrying and explicit approval preserv
   assert.equal(client.authorizingCredentials,false);
  }finally{await client.close();}
 });
+
+test('device approval does not open another prompt after account approval used the same action',async()=>{
+ const {DashboardClient}=await import('../server/dashboard-client.mjs');
+ const interactions=[];
+ const account={identity:{sub:'test'},status:()=>({phase:'signed-in'}),accessCredential:()=> 'test-only'};
+ const store={read:async options=>{interactions.push(options.interactive);throw Object.assign(Error('approval'),{code:'SECURE_STORAGE_AUTH_REQUIRED'});}};
+ const client=new DashboardClient({account,autoTimer:false,storeFactory:()=>store});
+ try{
+  await client.syncAccount();client.blocked=true;client.blockedStatus=423;
+  await client.retryDeviceConnection({used:true});
+  assert.deepEqual(interactions,[false]);
+  assert.equal(client.status().deviceAccessRequired,true);
+ }finally{await client.close();}
+});

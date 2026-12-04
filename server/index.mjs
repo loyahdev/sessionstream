@@ -141,7 +141,7 @@ export async function createStreamServer(options = {}) {
       if(prefix!==expected||tunnel.invite!==room)return listenerDocument?expiredDocument():res.writeHead(404).end();
       url.pathname=url.pathname.slice(prefix.length)||'/';
     }
-    const reply = (status, data) => { res.writeHead(status, {'Content-Type':'application/json'}); res.end(JSON.stringify(data)); };
+    const reply = (status, data) => { if(url.pathname==='/api/control'&&status!==200)log('control-result',`HTTP ${status}`);res.writeHead(status, {'Content-Type':'application/json'}); res.end(JSON.stringify(data)); };
     if (studio && !privateRequest(req)) return reply(403,{error:'Studio is only available locally.'});
     if (url.pathname === '/health') return reply(200,{ok:true,instance});
     if (url.pathname === '/api/studio') {
@@ -235,7 +235,7 @@ export async function createStreamServer(options = {}) {
         return reply(200,{ok:cancelled,...(!cancelled?{error:'Sign-in is already finishing. Check your account in SessionStream.'}:{})});
       }
       if (body.value?.action === 'retry-device'){
-        credentialApproval??=(async()=>{await account.allowSavedSignIn();await dashboard.retryDeviceConnection();})()
+        credentialApproval??=(async()=>{const promptBudget={used:false};await account.allowSavedSignIn(promptBudget);await dashboard.retryDeviceConnection(promptBudget);})()
           .catch(()=>{}).finally(()=>{credentialApproval=null;});
         return reply(200,{ok:true});
       }
@@ -342,6 +342,9 @@ export async function createStreamServer(options = {}) {
       }
       if(m.action!=='lease')log('control',m.action);
       if(owner!==null&&owner!==m.source&&Date.now()-lease<5000)return reply(409,{error:'Another SessionStream instance owns this session.'});
+      // A previous failed start must not cancel a fresh invite while it waits
+      // for the tunnel. A new start will publish any current error again.
+      if(m.action==='generate')accountError='';
       if(m.action==='stop'){if(owner===m.source){native.pause();sessionPolicy.stop();live=false;stopReporting();owner=null;listenerHealth.clear();}}
       else if(m.action==='lease'){if(owner===m.source)lease=Date.now();}
       else {
@@ -377,6 +380,7 @@ export async function createStreamServer(options = {}) {
         if(m.action==='start'&&!live){if(admission.approval||admission.requireAccount||admission.feedback||links.mode==='custom'){const access=await dashboard.requirePro();if(!access.ok)return reply(403,{error:access.error});}const approval=await dashboard.authorizeStart();if(!approval.ok){accountError=approval.error;return reply(approval.status||409,{error:approval.error});}accountError='';sessionPolicy.start();await beginStreaming(m.source);}
       }
       if(m.action==='generate'||m.action==='start')options.onInviteRequested?.();
+      if(m.action==='generate'||m.action==='start')log('control-result',`${m.action} accepted`);
       broadcastStatus();return reply(200,{ok:true});
     }
     if (url.pathname === '/api/rotate' && req.method === 'POST') {

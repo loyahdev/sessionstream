@@ -32,8 +32,17 @@ static int queuedStart(const char* endpoint){
     return 0;
 }
 
+static int staleErrorRetry(const char* endpoint){
+    std::atomic<bool> desired{false},cancelled{false};
+    StreamController controller(101,[&]{return desired.load();},endpoint,juce::File("/missing-test-runtime"),[]{return true;},[&]{cancelled=true;desired=false;});
+    controller.prepare();controller.generate();desired=true;controller.wake();
+    if(!waitFor(controller,"retry after previous account error",[](auto s){return s.live;}))return 30;
+    return cancelled?31:0;
+}
+
 int main(int argc, char** argv) {
     if(argc==3&&juce::String(argv[2])=="--queued-start")return queuedStart(argv[1]);
+    if(argc==3&&juce::String(argv[2])=="--stale-error")return staleErrorRetry(argv[1]);
     if(argc!=2)return 1;
     std::atomic<bool> desired{false}, enabled{true};
     StreamController controller(101,[&]{return desired.load();},argv[1],juce::File("/missing-test-runtime"),[&]{return enabled.load();});

@@ -104,7 +104,7 @@ test('replacing a revoked Mac registration waits for explicit Keychain approval'
   assert.equal(JSON.parse(secrets.get(account.identity.sub)).device,originalId);
   assert.equal(client.status().deviceAccessRequired,true);
   await client.retryDeviceConnection();
-  assert.deepEqual(interactions,[false,true]);
+  assert.deepEqual(interactions,[false,false,true]);
   assert.notEqual(JSON.parse(secrets.get(account.identity.sub)).device,originalId);
   assert.equal(client.status().deviceAccessRequired,false);
   assert.equal(client.status().deviceRemembered,true);

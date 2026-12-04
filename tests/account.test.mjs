@@ -101,6 +101,22 @@ test('helper restart restores a verified identity using only the saved refresh t
  const third=savedAccount({state:first.state});await third.account.ready;
  assert.equal(third.account.status().phase,'signed-out');assert.equal(third.calls.length,0);third.account.close();
 });
+test('saved sign-in survives multiple days, token rotations and restarts',async()=>{
+ let now=0,rotation=0;const state={refresh:null};
+ const options={state,now:()=>now,fetchImpl:async url=>Response.json(String(url).endsWith('/token')
+   ?{access_token:'access',refresh_token:`refresh-${++rotation}`,token_type:'Bearer',expires_in:3600}
+   :{sub:'user_123',name:'Jaxon'})};
+ const first=savedAccount(options);await first.account.ready;
+ assert(await first.account.callback(callback(begin(first.account))));first.account.close();
+ for(let day=1;day<=5;day++){
+  now=day*86400000;
+  const next=savedAccount(options);await next.account.ready;
+  assert.equal(next.account.status().phase,'signed-in');
+  assert.equal(next.account.status().remembered,true);
+  assert.equal(state.refresh,`refresh-${day+1}`);
+  next.account.close();
+ }
+});
 test('rotated refresh token is saved even if the profile request temporarily fails',async()=>{
  const state={refresh:'old-refresh'};
  const {account}=savedAccount({state,fetchImpl:async url=>Response.json(String(url).endsWith('/token')?
@@ -171,6 +187,23 @@ test('Keychain denial ends background restore with a reconnect message',async()=
  assert.match(account.status().message,/Keychain approval/);
  assert.equal(account.refreshTimer,undefined);
  account.close();
+});
+
+test('one approval action makes at most one interactive credential operation',async()=>{
+ const requiresApproval=Object.assign(Error('approval required'),{code:'SECURE_STORAGE_AUTH_REQUIRED'});
+ const interactions=[];
+ const {account}=savedAccount({autoRestore:false,store:{
+  read:async options=>{interactions.push(['read',!!options?.interactive]);throw requiresApproval;},
+  write:async(value,options)=>{interactions.push(['write',!!options?.interactive]);if(!options?.interactive)throw requiresApproval;},
+ }});
+ try{
+  assert(await account.callback(callback(begin(account))));
+  interactions.length=0;
+  await account.allowSavedSignIn();
+  assert.equal(interactions.filter(([,interactive])=>interactive).length,1);
+  assert.equal(account.status().remembered,false);
+  assert.equal(account.status().credentialAccessRequired,true);
+ }finally{account.close();}
 });
 
 

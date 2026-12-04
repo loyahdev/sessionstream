@@ -94,19 +94,20 @@ export class Account {
       }else{this.message='Account connection unavailable. Retrying automatically.';this.schedule(generation,30000);}
     }
   }
-  async saveSignIn(generation,{interactive=false}={}) {
+  async saveSignIn(generation,{interactive=false,promptBudget={used:false}}={}) {
     const token=this.refreshToken;
+    const approve=async operation=>{if(!interactive||promptBudget.used)throw Object.assign(Error('Keychain approval required'),{code:'SECURE_STORAGE_AUTH_REQUIRED'});promptBudget.used=true;return operation();};
     try{
       try{await this.store.write(token,{interactive:false});}
       catch(error){
         if(!interactive||error.code!=='SECURE_STORAGE_AUTH_REQUIRED')throw error;
-        await this.store.write(token,{interactive:true});
+        await approve(()=>this.store.write(token,{interactive:true}));
       }
       let restored;
       try{restored=await this.store.read({interactive:false});}
       catch(error){
         if(!interactive||error.code!=='SECURE_STORAGE_AUTH_REQUIRED')throw error;
-        await this.store.read({interactive:true});
+        await approve(()=>this.store.read({interactive:true}));
         restored=await this.store.read({interactive:false});
       }
       if(restored!==token)throw Error('Saved sign-in cannot be restored');
@@ -121,15 +122,16 @@ export class Account {
       }
     }
   }
-  async allowSavedSignIn() {
+  async allowSavedSignIn(promptBudget={used:false}) {
     if(!this.store||!this.refreshToken||!this.credentialAccessRequired||this.authorizingStorage)return;
     this.authorizingStorage=true;
     const generation=this.generation;
     try{
       await this.renewing;
       if(generation!==this.generation||!this.refreshToken)return;
-      await this.saveSignIn(generation,{interactive:true});
+      await this.saveSignIn(generation,{interactive:true,promptBudget});
       if(this.remembered)this.message='';
+      else if(this.credentialAccessRequired)this.message='Choose Approve Mac access. If asked, select Always Allow to remember this sign-in.';
     }finally{this.authorizingStorage=false;}
   }
   async accept(token,generation) {
@@ -152,7 +154,7 @@ export class Account {
     let imageUrl=null;for(const value of [user.picture,user.image_url,user.profile_image_url]){try{const u=new URL(value);if(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&['img.clerk.com','images.clerk.com','images.clerk.dev','clerk.sessionstream.app','avatars.githubusercontent.com','lh3.googleusercontent.com','lh4.googleusercontent.com','lh5.googleusercontent.com','lh6.googleusercontent.com'].includes(u.hostname)){imageUrl=u.href;break}}catch{}}
     this.identity={sub:user.sub,imageUrl,name:name.replace(/[\x00-\x1f\x7f]/g,'').trim().slice(0,64),expires:this.now()+seconds*1000};this.message='';
     if(this.refreshToken){
-      if(!this.remembered)this.message=this.credentialAccessRequired?'Choose Approve Mac access to remember your sign-in.':'Signed in for this session. This device could not save your sign-in.';
+      if(!this.remembered)this.message=this.credentialAccessRequired?'Choose Approve Mac access. If asked, select Always Allow to remember your sign-in.':'Signed in for this session. This device could not save your sign-in.';
       this.schedule(generation,Math.max(1000,seconds*1000-60000));
     }else this.message='Signed in for this session. Your account did not return a saved sign-in.';
     return true;

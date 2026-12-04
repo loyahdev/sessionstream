@@ -33,6 +33,9 @@ juce::String StreamProcessor::diagnostics() const {
     data->setProperty("live",state.live);
     data->setProperty("listeners",state.listeners);
     data->setProperty("playbackWarning",state.warning);
+    data->setProperty("accountPhase",state.accountPhase);
+    data->setProperty("planKnown",state.planKnown);
+    data->setProperty("delivery",state.delivery);
     data->setProperty("connectionReady",state.ready);
     data->setProperty("offlineRendering",isNonRealtime());
     data->setProperty("sessionEnabled",shouldKeepSession());
@@ -350,7 +353,7 @@ public:
         level.onDragStart=[this]{dragging=true;};level.onDragEnd=[this]{dragging=false;};level.onValueChange=[this]{p.setGainDb(static_cast<float>(level.getValue()));};
 
         update.setButtonText("Get update");ignoreUpdate.setButtonText("Ignore for this session");
-        update.onClick=[this]{const auto phase=s.updater["phase"].toString();if(phase=="ready")p.controller->updatePlugin(2);else if(phase=="complete"||phase=="cancelled"){p.controller->updatePlugin(4);p.updates.ignoreForSession();}else p.controller->updatePlugin(1);};
+        update.onClick=[this]{const auto phase=s.updater["phase"].toString();if(phase=="ready")p.controller->updatePlugin(2);else if((phase=="complete"||phase=="cancelled")&&!p.updates.status().available){p.controller->updatePlugin(4);p.updates.ignoreForSession();}else p.controller->updatePlugin(1);};
         ignoreUpdate.onClick=[this]{const auto phase=s.updater["phase"].toString();p.controller->updatePlugin(phase=="downloading"||phase=="ready"||phase=="waiting"?3:4);p.updates.ignoreForSession();refreshUpdate();};
         update.setVisible(false);ignoreUpdate.setVisible(false);
         addChildComponent(qrOverlay);
@@ -503,7 +506,7 @@ public:
         // Right Card Live Status & Timer (Always visible — never hidden by pending listener requests)
         const auto stateText=loadingStatus.isNotEmpty()?loadingStatus:s.ending?"Ending session..."
             :s.reconnectRequired||s.deviceLimitReached||s.deviceAccessRequired?"Check account"
-            :s.warning?"Check audio"
+            :s.warning?"Check status"
             :receiving?(s.receivePhase=="approval"?"Awaiting approval":s.receivePhase=="denied"?"Access declined":active?"Receiving":p.isReceiving()?"Connecting":"Ready to receive")
             :s.handoffReady?"Active on other track"
             :active?"Streaming"
@@ -699,7 +702,7 @@ private:
     }
 
     void refreshUpdate(){
-        const auto u=p.updates.status();latest=u.latest;if(checkingUpdate&&u.checked){checkingUpdate=false;diagnosticsMessage=u.available?"Update available.":u.latest.isEmpty()?"Could not check for updates. Try again.":"SessionStream is up to date.";diagnosticsTicks=100;}const auto phase=s.updater["phase"].toString();
+        const auto u=p.updates.status();latest=u.latest;if(checkingUpdate&&u.checked){checkingUpdate=false;diagnosticsMessage=u.available?"Update available.":u.latest.isEmpty()?"Could not check for updates. Try again.":"SessionStream is up to date.";diagnosticsTicks=100;}const auto storedPhase=s.updater["phase"].toString();const auto phase=u.available&&(storedPhase=="complete"||storedPhase=="cancelled")?juce::String("idle"):storedPhase;
         const bool active=phase.isNotEmpty()&&phase!="idle";
         updateVisible=u.available||active;
         updateMessage=active?s.updater["message"].toString():"SessionStream "+latest+" is available";

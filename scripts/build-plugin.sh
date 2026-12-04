@@ -12,7 +12,7 @@ if [[ ! -f vendor/JUCE/CMakeLists.txt ]]; then
 fi
 cmake_command="${CMAKE_PATH:-$(command -v cmake)}"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
-"$cmake_command" -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.5 -DCMAKE_C_COMPILER="$(xcrun --find clang)" -DCMAKE_CXX_COMPILER="$(xcrun --find clang++)"
+"$cmake_command" -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.5 -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)" -DCMAKE_C_COMPILER="$(xcrun --find clang)" -DCMAKE_CXX_COMPILER="$(xcrun --find clang++)"
 "$cmake_command" --build build --config Release -j 4
 zsh scripts/bundle-runtime.sh
 plugin='build/SessionStream_artefacts/Release/VST3/SessionStream.vst3'

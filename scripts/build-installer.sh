@@ -5,14 +5,15 @@ package_version=$(node -p "require('./package.json').version")
 [[ "$package_version" == <->.<->.<-> ]] || { echo 'package.json must contain a dotted package version.' >&2; exit 1; }
 # Keep the download filename stable across releases.
 display_version=$(node -p "require('./package.json').version.replace(/\\.0$/, '')")
-installer_output="artifacts/SessionStream-mac-arm64.pkg"
+installer_output="${SESSIONSTREAM_INSTALLER_OUTPUT:-artifacts/SessionStream-mac-arm64.pkg}"
 announcement_version=$(<version.txt)
 [[ "$announcement_version" == "$display_version" || "$announcement_version" == "$package_version" ]] || {
   echo 'version.txt must match package.json.' >&2; exit 1;
 }
 /usr/bin/grep -Fq "version=\"${package_version}\"" installer/Distribution.xml || { echo 'Update installer/Distribution.xml to match package.json.' >&2; exit 1; }
-plugin="$PWD/build/SessionStream_artefacts/Release/VST3/SessionStream.vst3"
-audio_unit="$PWD/build/SessionStream_artefacts/Release/AU/SessionStream.component"
+build_dir="${SESSIONSTREAM_BUILD_DIR:-build}"
+plugin="$PWD/$build_dir/SessionStream_artefacts/Release/VST3/SessionStream.vst3"
+audio_unit="$PWD/$build_dir/SessionStream_artefacts/Release/AU/SessionStream.component"
 [[ -d "$plugin" && -d "$audio_unit" ]] || { echo 'Build both plugin formats first: npm run build:plugin'; exit 1; }
 for bundle in "$plugin" "$audio_unit"; do
   [[ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$bundle/Contents/Info.plist")" == "$package_version" ]] || { echo 'Plugin version differs from package.json. Rebuild: npm run build:plugin' >&2; exit 1; }
@@ -43,5 +44,5 @@ cat > "$work/components.plist" <<'PLIST'
 PLIST
 pkgbuild --root "$work/root" --identifier dev.loyah.sessionstream.vst3 --version "$package_version" --install-location / --ownership recommended --component-plist "$work/components.plist" "$work/packages/SessionStream-component.pkg"
 productbuild --distribution installer/Distribution.xml --resources installer/resources --package-path "$work/packages" "$installer_output"
-shasum -a 256 artifacts/SessionStream-mac-arm64.vst3.zip "$installer_output" > artifacts/SHA256SUMS.txt
+shasum -a 256 "${SESSIONSTREAM_VST_ARCHIVE:-artifacts/SessionStream-mac-arm64.vst3.zip}" "$installer_output" > "${SESSIONSTREAM_CHECKSUM_OUTPUT:-artifacts/SHA256SUMS.txt}"
 echo "Installer: $PWD/$installer_output"

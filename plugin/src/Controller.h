@@ -90,7 +90,7 @@ private:
     static juce::File deliveryPreferenceFile(){return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("SessionStream").getChildFile("plugin-preferences.json");}
     void loadDeliveryPreference(){const auto saved=juce::JSON::parse(deliveryPrefs)["delivery"].toString();if(saved=="cloud"||saved=="direct")cloudDelivery(saved=="cloud");}
 
-    juce::StringArray events;juce::Array<juce::var> listenerCommands;juce::String listenerError,listenerSettingsAck,controlError;
+    juce::StringArray events;juce::Array<juce::var> listenerCommands;juce::String listenerError,listenerSettingsAck,controlError;int lastControlHTTP=0;
     void log(const juce::String& event){const juce::ScopedLock l(lock);events.add(juce::Time::getCurrentTime().toISO8601(true)+" "+event);while(events.size()>256)events.remove(0);}
     void publish(Status next){
         const juce::ScopedLock l(lock);
@@ -137,6 +137,7 @@ private:
         juce::URL url(base+endpoint);int code=0;juce::String headers,method="GET";
         if(!body.isVoid()){url=url.withPOSTData(juce::JSON::toString(body));method="POST";headers="Content-Type: application/json\r\nOrigin: "+base+"\r\nAuthorization: Bearer "+token+"\r\n";}
         auto stream=url.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress).withConnectionTimeoutMs(endpoint=="/api/control"?40000:endpoint=="/api/listeners"?10000:1000).withStatusCode(&code).withHttpRequestCmd(method).withExtraHeaders(headers));
+        if(endpoint=="/api/control")lastControlHTTP=code;
         if(!stream||code!=200)log(method+" "+endpoint+" failed: HTTP "+juce::String(code));
         return stream&&(code==200||endpoint=="/api/listeners"||endpoint=="/api/control")?juce::JSON::parse(stream->readEntireStreamAsString()):juce::var();
     }
@@ -161,7 +162,7 @@ private:
             object->setProperty("quality",streamformat::ids[juce::jlimit(0,8,quality)]);object->setProperty("channels",pro?sessionChannels.load():2);
             object->setProperty("expiresInHours",sessionHours.load());
         }
-        const auto result=request("/api/control",juce::var(object));const bool ok=bool(result["ok"]);if(command=="generate"||command=="start"||command=="handoff"){controlError=ok?juce::String{}:result["error"].toString();if(!ok&&controlError.isEmpty())controlError="Could not connect. Try starting the session again.";}return ok;
+        const auto result=request("/api/control",juce::var(object));const bool ok=bool(result["ok"]);if(command=="generate"||command=="start"||command=="handoff"){log("control "+command+(ok?" accepted":" failed"));controlError=ok?juce::String{}:result["error"].toString();if(!ok&&controlError.isEmpty())controlError="Could not connect. Try starting the session again.";}return ok;
     }
     bool engine(const char* name){
         auto* object=new juce::DynamicObject();object->setProperty("action",name);object->setProperty("source",static_cast<juce::int64>(source));
@@ -183,7 +184,7 @@ private:
     }
     void run() override{
         juce::String avatarURL;accountavatar::Bytes avatar;juce::int64 avatarRetryAt=0;
-        bool ending=false,generating=false,acknowledged=false,disabling=false;uint32_t disabledSince=0;int unavailableReads=0;juce::String requestId,requestPasscode,sessionPasscode;uint64_t appliedReceive=0;
+        bool ending=false,generating=false,acknowledged=false,disabling=false;uint32_t disabledSince=0,nextGenerateRetry=0;int unavailableReads=0;juce::String requestId,requestPasscode,sessionPasscode;uint64_t appliedReceive=0;
         juce::String accountActionError,accountActionPhase;
         while(!threadShouldExit()){
             (void)child.isRunning(); // Reap the short-lived launcher, including while bypassed.
@@ -199,7 +200,7 @@ private:
             }
             disabling=false;
             if(endRequested.exchange(false)){ending=true;generating=false;acknowledged=false;generateRequested=false;requestId.clear();requestPasscode.clear();sessionPasscode.clear();}
-            if(generateRequested.exchange(false)&&!generating){generating=true;acknowledged=false;requestId=juce::Uuid().toString();const juce::ScopedLock l(lock);requestPasscode=pendingPasscode;pendingPasscode.clear();}
+            if(generateRequested.exchange(false)&&!generating){generating=true;acknowledged=false;nextGenerateRetry=0;controlError.clear();requestId=juce::Uuid().toString();const juce::ScopedLock l(lock);requestPasscode=pendingPasscode;pendingPasscode.clear();}
             const bool desired=wantsAudio();
             // Host automation can start audio without opening the editor.
             // Once used, keep its lease while enabled so Stop preserves the
@@ -339,7 +340,14 @@ private:
                     if(generating&&modern&&owned&&data["inviteRequest"].toString()==requestId)acknowledged=true;
                     const bool needsPlan=listenerPreferences()!=0||prefersCustomLink()||sessionQuality.load()!=1||sessionChannels.load()!=2;
                     const bool planReady=linkChoiceReady(next)&&(next.accountPhase!="signed-in"||next.planKnown)&&(!needsPlan||next.planKnown||next.accountPhase=="signed-out");
-                    if(generating&&!acknowledged&&planReady){acknowledged=action("generate",requestId,requestPasscode,pro);if(!acknowledged&&controlError.isNotEmpty()){generating=false;generateRequested=false;if(desired&&onExpired)onExpired();}}
+                    if(generating&&!acknowledged&&planReady&&(nextGenerateRetry==0||static_cast<int32_t>(juce::Time::getMillisecondCounter()-nextGenerateRetry)>=0)){
+                        acknowledged=action("generate",requestId,requestPasscode,pro);
+                        if(!acknowledged){
+                            const bool transient=lastControlHTTP==0||lastControlHTTP==408||lastControlHTTP==429||lastControlHTTP>=500;
+                            if(transient){controlError.clear();nextGenerateRetry=juce::Time::getMillisecondCounter()+1000;log("generate interrupted; retrying same request");}
+                            else if(controlError.isNotEmpty()){generating=false;generateRequested=false;if(desired&&onExpired)onExpired();}
+                        }
+                    }
                     if(generating&&acknowledged){const auto refreshed=request("/api/studio");if(refreshed.isObject()){data=refreshed;link=data["listenerURL"].toString();}}
                     const bool ownsInvite=!data["inviteSource"].isVoid()&&static_cast<juce::int64>(data["inviteSource"])==source;
                     const bool readyNow=link.startsWith("https://")&&(!modern||bool(data["publicSiteReady"]));
@@ -371,7 +379,10 @@ private:
                     }
                     if(next.inviteExpired){next.message="Invite expired. Start streaming to create a new one.";if(desired&&!generating&&!generateRequested.load()&&onExpired)onExpired();}
                     if(!data["engineError"].isVoid())next.message="Connection issue: "+data["engineError"].toString();
-                    const auto cloudError=data["accountError"].toString();if(controlError.isNotEmpty()||cloudError.isNotEmpty()){next.warning=true;next.message=controlError.isNotEmpty()?controlError:cloudError;if(desired&&onExpired)onExpired();}
+                    // Ignore the previous attempt's server error until the new
+                    // generate request has been acknowledged and refreshed.
+                    const bool staleStartError=generating&&(!acknowledged||(modern&&data["inviteRequest"].toString()!=requestId));
+                    const auto cloudError=staleStartError?juce::String{}:data["accountError"].toString();if(controlError.isNotEmpty()||cloudError.isNotEmpty()){next.warning=true;next.message=controlError.isNotEmpty()?controlError:cloudError;if(desired&&onExpired)onExpired();}
                     const auto issue=data["listenerIssue"].toString();
                     if(next.live&&issue.isNotEmpty()){next.warning=true;next.message=issue;}
                 }

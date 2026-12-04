@@ -24,6 +24,7 @@ async function launch(){
   if(!managedFailed&&!managed){
     const initialRoom=app.inviteRevision;
     if(app.customLinkSelection)customAttemptRoom=initialRoom;
+    log('tunnel','Requesting managed connection');
     try{managed=await acquireManagedTunnel({port:app.publicPort,room:initialRoom,custom:()=>app.customLinkSelection});}
     catch{managedFailed=true;log('tunnel','Managed provisioning unavailable; using Quick Tunnel');}
     if(stopping){await managed?.release().catch(()=>{});managed=null;return;}
