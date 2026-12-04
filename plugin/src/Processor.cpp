@@ -198,16 +198,16 @@ public:
         repaint();
     }
     void hide(){setVisible(false);stopTimer();}
-    void resized() override {cancel.setBounds(getWidth()/2-60,getHeight()/2+43,120,34);}
+    void resized() override {cancel.setBounds(getWidth()/2-53,getHeight()/2+34,106,30);}
     void paint(juce::Graphics& g) override {
         g.fillAll(studio::background.withAlpha(.94f));
         const float x=getWidth()*.5f,y=getHeight()*.5f;
-        auto box=juce::Rectangle<float>(x-172,y-99,344,198);
+        auto box=juce::Rectangle<float>(x-145,y-82,290,164);
         g.setColour(studio::panel);g.fillRoundedRectangle(box,8);
         g.setColour(studio::line);g.drawRoundedRectangle(box,8,1);
-        if(showSpinner){g.setColour(studio::violet);studio::drawSpinner(g,{x,y-48},13,2);}
-        g.setColour(studio::text);g.setFont(studio::font(17,true));
-        g.drawFittedText(stopping?"Cancelling…":progressMessage,int(x)-145,int(y)-25,290,64,juce::Justification::centred,3);
+        if(showSpinner){g.setColour(studio::violet);studio::drawSpinner(g,{x,y-42},11,2);}
+        g.setColour(studio::text);g.setFont(studio::font(15,true));
+        g.drawFittedText(stopping?"Cancelling...":showSpinner?"Starting your session...":progressMessage,int(x)-125,int(y)-20,250,50,juce::Justification::centred,2);
     }
     bool keyPressed(const juce::KeyPress& key) override {
         if(key==juce::KeyPress::escapeKey){if(!stopping&&onCancel)onCancel();return true;}
@@ -250,7 +250,8 @@ public:
             endConfirmTicks=0;p.setSending(false);p.setLocalMuted(false);p.controller->requirePasscode(false);p.controller->endSession();waitingInviteSettings=false;inviteSettingsDirty=true;
             studio::syncToggleState(usePasscode,false);passcode.clear();invite.clear();timerCallback();
         };
-        addChildComponent(useDirect);useDirect.setButtonText("Use Direct instead");useDirect.setComponentID("cloud-direct-fallback");useDirect.setTooltip("Direct streaming uses no Cloud hours. Pro supports up to eight direct listeners.");useDirect.onClick=[this]{if(p.isSending()||s.generating||s.ending)return;if(sessionLatched)p.controller->endSession();p.controller->chooseCloudDelivery(false);inviteSettingsDirty=true;timerCallback();};
+        addChildComponent(useDirect);useDirect.setButtonText("Use Direct instead");useDirect.setComponentID("cloud-direct-fallback");useDirect.setTooltip("Direct streaming uses no Cloud hours. Pro supports up to eight direct listeners.");useDirect.onClick=[this]{if(p.isSending()||s.generating||s.ending)return;dismissedError.clear();if(sessionLatched)p.controller->endSession();p.controller->chooseCloudDelivery(false);inviteSettingsDirty=true;timerCallback();};
+        addChildComponent(dismissError);dismissError.setComponentID("dismiss-error");dismissError.setButtonText(juce::String::fromUTF8("\xC3\x97"));dismissError.setTitle("Dismiss error");dismissError.setTooltip("Dismiss this message");dismissError.getProperties().set("role","quiet");dismissError.onClick=[this]{dismissedError=currentError;dismissError.setVisible(false);repaint(12,474,836,32);};
         localMute.setComponentID("mute-local");localMute.setIcon(studio::ModernButton::Icon::speaker);localMute.setTooltip("Silences this plugin's local DAW output while streaming. Listeners still hear the stream.");localMute.onClick=[this]{p.setLocalMuted(!p.localMuted());timerCallback();};
         setupOverlay.onDelivery=[this](bool cloud){if(sessionLatched||p.isSending()||s.generating||s.ending)return;p.controller->chooseCloudDelivery(cloud);inviteSettingsDirty=true;timerCallback();};
         setupOverlay.onEncryption=[this](bool value){if(sessionLatched||p.isSending()||s.generating||s.ending)return;p.controller->encryptAudio(value);inviteSettingsDirty=true;};
@@ -322,6 +323,7 @@ public:
             }
         };
         toggle.onClick=[this]{
+            dismissedError.clear();
             if(p.isReceiveMode()){
                 const auto rx=p.controller->status();
                 const bool retry=rx.receivePhase=="error"||rx.receivePhase=="passcode"||rx.receivePhase=="denied";
@@ -469,7 +471,7 @@ public:
         toggle.setBounds(602,430,42,38);
         update.setBounds(584,526,134,30);
         ignoreUpdate.setBounds(726,526,118,30);
-        qrOverlay.setBounds(getLocalBounds());linkProgress.setBounds(getLocalBounds());
+        dismissError.setBounds(812,478,28,24);qrOverlay.setBounds(getLocalBounds());linkProgress.setBounds(getLocalBounds());
         for(auto* field:{&invite,&passcode,&customName,&receiveTarget,&receivePasscode}){field->setBorder(juce::BorderSize<int>());field->setIndents(10,0);field->setJustification(juce::Justification::centredLeft);}
     }
 
@@ -637,7 +639,11 @@ public:
 
         // Bottom Status Bar
         const bool hasAccountNotice=s.accountMessage.isNotEmpty();
-        if(diagnosticsTicks>0||s.warning||!s.ready||hasAccountNotice){
+        if(currentError.isNotEmpty()&&currentError!=dismissedError){
+            g.setColour(juce::Colour(0xff3b2022));g.fillRoundedRectangle(16.f,477.f,828.f,26.f,5.f);
+            g.setColour(juce::Colour(0xffb35b60));g.drawRoundedRectangle(16.f,477.f,828.f,26.f,5.f,1.f);
+            g.setFont(font(11.f,true));g.setColour(juce::Colour(0xffffc6c5));g.drawFittedText(currentError,26,478,780,24,juce::Justification::centredLeft,1);
+        }else if(diagnosticsTicks>0||(!s.warning&&!s.ready)||(!s.warning&&hasAccountNotice)){
             g.setColour(hasAccountNotice?warm:ink);g.fillEllipse(17.f,487.5f,4.5f,4.5f);
             g.setFont(font(11));g.setColour(muted);
             const auto notice=diagnosticsTicks>0?diagnosticsMessage:s.warning||!hasAccountNotice?s.message:s.accountMessage;
@@ -652,11 +658,11 @@ public:
 
 private:
     StreamProcessor& p;studio::Look look;juce::TooltipWindow tooltips{this,450};SpectrumView spectrum;std::unique_ptr<juce::Drawable> logo;juce::String loadingStatus;
-    studio::ModernButton generate,copy,copyWithPasscode,qrButton,toggle,update,ignoreUpdate,more,accountButton,sendMode,receiveMode,claimLink,setupButton,localMute,sessionPageButton,endButton,peopleButton,rxLiveMode,rxPcmMode,rxBuf40,rxBuf90,rxBuf200;
+    studio::ModernButton generate,copy,copyWithPasscode,qrButton,toggle,update,ignoreUpdate,more,accountButton,sendMode,receiveMode,claimLink,setupButton,localMute,sessionPageButton,endButton,peopleButton,rxLiveMode,rxPcmMode,rxBuf40,rxBuf90,rxBuf200,dismissError;
     ListenerPanel listenerPanel;juce::ComboBox linkKind;juce::ToggleButton usePasscode,showHostName,includePasscode;juce::Slider level;
     juce::TextEditor invite,passcode,customName,receiveTarget,receivePasscode;studio::ModernButton useDirect;InviteOverlay qrOverlay;SessionSetup setupOverlay;LinkProgressOverlay linkProgress;
     std::vector<std::pair<juce::Component*,bool>> progressEnabledStates;bool cancellingLink=false;
-    juce::String lastLayoutKey,lastPaintKey,lastFooter,lastUpdateFooter,latest,updateMessage,diagnosticsMessage,lastClaimedName;
+    juce::String lastLayoutKey,lastPaintKey,lastFooter,lastUpdateFooter,latest,updateMessage,diagnosticsMessage,lastClaimedName,currentError,dismissedError;
     juce::int64 lastDurationTick=-1;StreamController::Status s;
     float peaks[2]{},heldPeaks[2]{};int peakHoldTicks[2]{};
     int copiedTicks=0,copiedPasscodeTicks=0,diagnosticsTicks=0,endConfirmTicks=0,limiterHoldTicks=0,appliedScale=-1;
@@ -749,10 +755,10 @@ private:
         const bool signingIn=s.accountPhase=="signing-in";
         const bool checkingPlan=signedIn&&!s.planKnown&&!s.reconnectRequired&&!s.deviceLimitReached&&!s.deviceAccessRequired;
         const bool accountLoading=engineLoading||restoring||signingIn||checkingPlan;
-        const juce::String nextLoading=engineLoading?"Starting engine...":restoring?"Restoring account...":signingIn?"Waiting for browser sign-in...":checkingPlan?"Checking account...":pro&&s.linkBusy&&!sessionLatched?"Loading saved link...":"";
+        const juce::String nextLoading=signingIn?"Finish sign-in in browser":engineLoading||restoring||checkingPlan?"Signing you in...":pro&&s.linkBusy&&!sessionLatched?"Preparing your session...":"";
         if(nextLoading.isNotEmpty()||nextLoading!=loadingStatus)repaint(597,70,230,24);
         loadingStatus=nextLoading;
-        accountButton.setButtonText(engineLoading?"Loading...":restoring?"Restoring account...":signingIn?"Browser sign-in":s.deviceAccessRequired?"Approve Mac access":s.deviceLimitReached?"Manage computers":checkingPlan?"Checking account...":s.reconnectRequired?"Reconnect account":signedIn?(s.accountName.isNotEmpty()?s.accountName:"Account"):"Sign in");
+        accountButton.setButtonText(signingIn?"Browser sign-in":engineLoading||restoring||checkingPlan?"Signing in...":s.deviceAccessRequired?"Approve Mac access":s.deviceLimitReached?"Manage computers":s.reconnectRequired?"Reconnect account":signedIn?(s.accountName.isNotEmpty()?s.accountName:"Account"):"Sign in");
         accountButton.setIcon(accountLoading?studio::ModernButton::Icon::loading:studio::ModernButton::Icon::account);
         if(accountLoading)accountButton.repaint();
         if(signedIn&&s.planKnown&&!s.reconnectRequired)accountButton.setBadge(pro?"PRO":"FREE",pro);
@@ -820,7 +826,7 @@ private:
         const bool hasPasscode=!usePasscode.getToggleState()||passcode.getText().isNotEmpty();
 
         const bool onSessionTab=!receiving&&!showingSetup&&!showingPeople;
-        const bool cloudBlocked=pro&&p.controller->usesCloud()&&!s.canCloud&&!p.isSending()&&!s.generating&&!s.ending;
+        const bool cloudBlocked=!receiving&&pro&&p.controller->usesCloud()&&!s.canCloud&&!p.isSending()&&!s.generating&&!s.ending;
         useDirect.setVisible(onSessionTab&&cloudBlocked);useDirect.setEnabled(cloudBlocked);
         copy.setEnabled(s.link.isNotEmpty()&&!s.ending&&!s.generating);
         qrButton.setEnabled(s.link.isNotEmpty()&&!s.ending&&!s.generating);
@@ -846,7 +852,7 @@ private:
         if(!signedIn&&!receiving){toggle.setEnabled(s.available&&s.accountConfigured&&s.accountPhase!="restoring"&&s.accountPhase!="signing-in");}
         toggle.setIcon(canHandoff?studio::ModernButton::Icon::swap:studio::ModernButton::Icon::play);
         toggle.setButtonText(s.ending?"Ending session...":p.isSending()?(s.live?"Pause streaming":"Starting... | Pause"):canHandoff?"Stream from this track":sessionLatched?"Resume streaming":"Start streaming");
-        if(!signedIn&&!receiving)toggle.setButtonText(engineLoading?"Starting engine...":restoring?"Restoring account...":signingIn?"Finish sign-in in browser":"Sign in to stream");
+        if(!signedIn&&!receiving)toggle.setButtonText(signingIn?"Finish sign-in in browser":engineLoading||restoring?"Signing in...":"Sign in to stream");
         else if(!receiving&&!sessionLatched&&!p.isSending()){
             if(s.deviceLimitReached||s.reconnectRequired||s.deviceAccessRequired)toggle.setButtonText("Check account");
             else if(loadingStatus.isNotEmpty())toggle.setButtonText(loadingStatus);
@@ -874,6 +880,15 @@ private:
         }else{
             generate.setIcon(studio::ModernButton::Icon::link);
         }
+
+        auto nextError=s.warning?s.message:cloudBlocked?juce::String("Cloud unavailable. Check your hours or choose Direct in Settings."):juce::String{};
+        if(nextError.containsIgnoreCase("add cloud listener-hours")||nextError.containsIgnoreCase("cloud listener-hours are unavailable or exhausted"))nextError="Cloud hours unavailable. Check your balance or choose Direct in Settings.";
+        else if(nextError.containsIgnoreCase("cloud streaming is temporarily unavailable"))nextError="Cloud service unavailable. Try Direct in Settings.";
+        else if(nextError.containsIgnoreCase("your account is already streaming in another session"))nextError="Your account is streaming elsewhere. Stop the other session and try again.";
+        else if(nextError.containsIgnoreCase("another sessionstream instance owns this session"))nextError="Another track is using this session. Stop it there, then try again.";
+        if(nextError.isEmpty())dismissedError.clear();
+        if(currentError!=nextError){currentError=nextError;repaint(12,474,836,32);}
+        dismissError.setVisible(currentError.isNotEmpty()&&currentError!=dismissedError);
 
         int pendingRequests=0;
         if(pro&&s.available&&s.canManageListeners&&!receiving){

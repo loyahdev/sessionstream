@@ -1,6 +1,6 @@
 {
   "name": "sessionstream",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "private": true,
   "license": "AGPL-3.0-only",
   "engines": {
@@ -25,7 +25,7 @@
     "test:render": "node --expose-gc tests/seek-reset.mjs && node --expose-gc tests/render-recovery.mjs",
     "test:startup": "node tests/controller-retry.mjs && node tests/controller-retry.mjs --restart && node tests/controller-protected-recovery.mjs && node tests/controller-start-race.mjs",
     "build:site": "node scripts/package-site.mjs",
-    "deploy:site": "node scripts/package-site.mjs && npx wrangler deploy --config services/tunnel-broker/wrangler.jsonc",
+    "deploy:site": "node scripts/package-site.mjs && npx wrangler deploy --keep-vars --config services/tunnel-broker/wrangler.jsonc",
     "test:accounts-web": "node --test tests/website-accounts.test.mjs tests/account-database.test.mjs tests/dashboard-client.test.mjs",
     "build:cloud-codec": "node scripts/build-cloud-codec.mjs"
   },

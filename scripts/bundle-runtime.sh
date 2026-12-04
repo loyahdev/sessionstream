@@ -54,6 +54,9 @@ const {version}=JSON.parse(readFileSync('package.json','utf8'));
 writeFileSync(process.argv[2],JSON.stringify({name:'sessionstream-runtime',version,private:true,type:'module',stableCredentialSigning:process.argv[3]!=='-'})+'\n');
 JS
   copy_tree server "$runtime/server"
+  if [[ -n "${SESSIONSTREAM_DASHBOARD_CLIENT_OVERRIDE:-}" ]]; then
+    cp "$SESSIONSTREAM_DASHBOARD_CLIENT_OVERRIDE" "$runtime/server/dashboard-client.mjs"
+  fi
   copy_tree web "$runtime/web"
   cp scripts/companion.mjs "$runtime/scripts/companion.mjs"
   cp scripts/launch-engine.mjs "$runtime/scripts/launch-engine.mjs"

@@ -58,6 +58,7 @@ for(const module of modules){
 }
 execFileSync(process.execPath,[path.join(root,'scripts/build-cloud-codec.mjs')],{cwd:root,stdio:'inherit'});
 for(const dir of ['server','web'])await cp(path.join(root,dir),path.join(cache,dir),{recursive:true,filter:p=>!path.basename(p).startsWith('._')&&path.basename(p)!=='.DS_Store'});
+if(process.env.SESSIONSTREAM_DASHBOARD_CLIENT_OVERRIDE)await cp(process.env.SESSIONSTREAM_DASHBOARD_CLIENT_OVERRIDE,path.join(cache,'server','dashboard-client.mjs'));
 await mkdir(path.join(cache,'scripts'));await mkdir(path.join(cache,'notices'));
 for(const file of ['companion.mjs','launch-engine.mjs'])await cp(path.join(root,'scripts',file),path.join(cache,'scripts',file));
 for(const file of ['THIRD_PARTY.md','NODE-WEBRTC-LICENSE.md','CLOUDFLARED-LICENSE.txt','NSIS-LICENSE.txt'])await cp(path.join(root,'docs',file),path.join(cache,'notices',file));

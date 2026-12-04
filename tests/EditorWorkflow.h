@@ -12,7 +12,9 @@ public:
   if(stage>1)check(button("stream-toggle")->getBounds()==primaryBounds,"Primary control moved during an edit or session transition");
   switch(stage){
   case 0:
-   if(button("account")->getButtonText()=="Restoring account..."){
+   if(++restoreTicks%500==0)std::cout<<"UI_QA_WAIT account="<<s.accountPhase<<" available="<<s.available<<" label="<<button("account")->getButtonText()<<std::endl;
+   if(s.accountPhase=="restoring"&&!announcedRestore){announcedRestore=true;std::cout<<"UI_QA_ACCOUNT_RESTORING label="<<button("account")->getButtonText()<<std::endl;}
+   if(s.accountPhase=="restoring"&&button("account")->getButtonText().startsWith("Signing in")){
     check(!button("account")->isEnabled()&&!button("stream-toggle")->isEnabled(),"Actions enabled during account restore");
     if(!sawAccountRestore)snapshot(editor,"/private/tmp/sessionstream-account-loading.png");
     sawAccountRestore=true;return;
@@ -88,10 +90,15 @@ public:
    if(!button("stream-toggle")->isEnabled())return;button("stream-toggle")->triggerClick();next();return;
   case 25:
    if(s.receivePhase!="error"||++errorWait<8)return;
-   check(button("stream-toggle")->getButtonText()=="Retry connection","Missing retry");check(field("receive-target")->isVisible()&&field("receive-target")->isEnabled(),"Receive invite cannot be corrected");snapshot(editor,"/private/tmp/sessionstream-stable-receive.png");button("new-link")->triggerClick();next();return;
+   check(button("stream-toggle")->getButtonText()=="Retry connection","Missing retry");check(field("receive-target")->isVisible()&&field("receive-target")->isEnabled(),"Receive invite cannot be corrected");
+   if(!dismissedReceiveError){if(!button("dismiss-error")->isVisible())return;snapshot(editor,"/private/tmp/sessionstream-stable-receive.png");button("dismiss-error")->triggerClick();dismissedReceiveError=true;return;}
+   if(button("dismiss-error")->isVisible())return;
+   button("new-link")->triggerClick();next();return;
   case 26:
-   if(p.isReceiving())return;button("send-mode")->triggerClick();p.controller->account(false);next();return;
+   if(p.isReceiving()||!button("send-mode")->isEnabled())return;button("send-mode")->triggerClick();p.controller->account(false);next();return;
   case 27:
+   if(++errorWait%500==0)std::cout<<"UI_QA_WAIT_SIGN_OUT phase="<<s.accountPhase<<" receiving="<<p.isReceiveMode()<<" receiveEnabled="<<button("receive-mode")->isEnabled()<<" streamEnabled="<<button("stream-toggle")->isEnabled()<<std::endl;
+   if(p.isReceiveMode()&&button("send-mode")->isEnabled()){button("send-mode")->triggerClick();return;}
    if(s.accountPhase!="signed-out"||p.isReceiveMode()||!button("receive-mode")->isEnabled()||!button("stream-toggle")->isEnabled())return;
    check(button("receive-mode")->isVisible(),"Guest cannot access Receive");button("receive-mode")->triggerClick();next();return;
   case 28:
@@ -101,7 +108,7 @@ public:
   }
  }
 private:
- juce::String savedLink;juce::Rectangle<int> primaryBounds;bool sawAccountRestore=false;
+ juce::String savedLink;juce::Rectangle<int> primaryBounds;int restoreTicks=0;bool sawAccountRestore=false,dismissedReceiveError=false,announcedRestore=false;
  void next(){++stage;std::cout<<"UI_QA_STAGE "<<stage<<std::endl;}
  static void check(bool ok,const char* text){if(!ok)throw std::runtime_error(text);}
  template<class T> static T* lookup(juce::Component& root,const char* id){if(root.getComponentID()==id)if(auto* value=dynamic_cast<T*>(&root))return value;for(auto* child:root.getChildren())if(auto* value=lookup<T>(*child,id))return value;return nullptr;}

@@ -1,4 +1,5 @@
 import {PluginUpdater} from './plugin-updater.mjs';
+import {cloudStartFailure} from './cloud-start-status.mjs';
 import {expiredPage} from './expired-page.mjs';
 import {StreamDelivery} from './stream-delivery.mjs';
 import {ListenerAdmission} from './listener-admission.mjs';
@@ -380,7 +381,7 @@ export async function createStreamServer(options = {}) {
         owner=m.source;lease=Date.now();
         if(creating){
           const customName=links.selection()?.name||'';
-          const mode=m.delivery||'direct';if(mode==='cloud'){const access=await dashboard.requirePro();if(!access.ok)return reply(403,{error:access.error});const status=await dashboard.cloud('status');if(!status.ok||!status.canCloud||!status.configured)return reply(status.status||402,{error:status.error||'Add Cloud listener-hours before using Cloud.'});}
+          const mode=m.delivery||'direct';if(mode==='cloud'){const access=await dashboard.requirePro();if(!access.ok)return reply(403,{error:access.error});const status=await dashboard.cloud('status');const failure=cloudStartFailure(status);if(failure)return reply(failure.status,{error:failure.error});}
           await delivery?.configure({mode,encrypted:m.encrypted===true,quality:requestedQuality,channels:requestedChannels});deliveryMode=mode;admission.uncapped=mode==='cloud';extraEncryption=m.encrypted===true;native.needsControl=mode==='cloud'||extraEncryption;native.cloudMode=mode==='cloud';dashboard.mode=mode;
           inviteCustomName=customName;
           if(hasPreferences||accessOwner!==m.source){
