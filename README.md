@@ -6,10 +6,13 @@ Stream live audio from your DAW to a private browser link.
 
 ## Downloads and updates
 
-[Latest release](https://github.com/loyahdev/sessionstream/releases/latest) includes the macOS disk image and installer package for Apple Silicon, and the Windows installer for x64 and ARM64. Close your DAW before installing.
+Close your DAW before installing the [latest release](https://github.com/loyahdev/sessionstream/releases/latest).
 
-The plugin uses `version.txt` and the release files to check for updates. The streaming service reads `update-policy.json` for minimum version requirements.
+- **Mac with Apple silicon** — Download the DMG for setup. The plugin updater uses the PKG. The plugins are ad-hoc signed and the installer is unnotarized.
+- **Windows 11 x64 or ARM64** — Download the EXE. The installer is unsigned.
 
-## License and source
+Your operating system may warn you or block installation. Check the file name and SHA-256 digest against the release before opening it.
 
-SessionStream 1.0.9 is distributed under the [GNU AGPL v3](LICENSE). Download the [corresponding source for 1.0.9](https://github.com/loyahdev/sessionstream/releases/download/1.0.9/SessionStream-source.zip) for the code, build instructions and third-party notices. GitHub’s automatic source downloads contain only the files in this distribution repository.
+## Licence
+
+SessionStream 1.0.10 is distributed under the [public beta licence](LICENSE). Third-party notices are included with the plugin. Earlier versions retain their original licences. [Version 1.0.9 and its corresponding source](https://github.com/loyahdev/sessionstream/releases/tag/1.0.9) remain available under GNU AGPL v3.
