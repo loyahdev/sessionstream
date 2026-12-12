@@ -15,4 +15,4 @@ Your operating system may warn you or block installation. Check the file name an
 
 ## Licence
 
-SessionStream 1.0.10 is distributed under the [public beta licence](LICENSE). Third-party notices are included with the plugin. Earlier versions retain their original licences. [Version 1.0.9 and its corresponding source](https://github.com/loyahdev/sessionstream/releases/tag/1.0.9) remain available under GNU AGPL v3.
+SessionStream 1.0.10 is distributed under the [public beta licence](LICENSE). Third-party notices are included with the plugin. Earlier versions retain their original licences.
